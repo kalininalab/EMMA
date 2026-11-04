@@ -16,8 +16,13 @@ skip_chars = ['SYNONYMS', 'SOURCE_TISSUE', 'LOCALIZATION', 'TURNOVER_NUMBER', 'P
               'OXIDATION_STABILITY', 'PH_STABILITY', 'STORAGE_STABILITY', 'TEMPERATURE_STABILITY', 'REFERENCE',
               'KCAT_KM_VALUE', 'EXPRESSION', 'GENERAL_INFORMATION', 'RECOMMENDED_NAME']
 
+protein_pattern = re.compile(
+    r'PR\s#(\d+)#.*?(?:\{([A-Z0-9]+);\s*source:\s*(UniProt|SwissProt)\}|\b([A-Z0-9]+)\s+(UniProt|SwissProt)\b)',
+    re.IGNORECASE
+)
+
 # Read the contents of the file
-with open(join(CURRENT_DIR, "..", "data", "raw_data", "brenda_2024_1.txt"), "r") as file:
+with open(join(CURRENT_DIR, "..", "data", "raw_data", "brenda_2026_1.txt"), "r") as file:
     # Skip the first line
     next(file)
     file_content = file.read()
@@ -44,10 +49,10 @@ for block in range(1, len(ec_blocks)):
         elif part.startswith('ID'):
             ID = part.split()[1]
         elif part.startswith('PROTEIN'):
-            pattern = r'PR\s#(\d+)#\s.*?([A-Z0-9]+)\s(UniProt|SwissProt)'
-            matches = re.findall(pattern, part)
+            matches = protein_pattern.findall(part)
             for match in matches:
-                protein_ID.append((int(match[0]), match[1]))
+                accession = match[1] or match[3]
+                protein_ID.append((int(match[0]), accession))
                 protein_ref.append(int(match[0]))
         elif part.startswith('REACTION'):
             reactions = part.strip().split('RE\t')[1:]
@@ -173,27 +178,29 @@ enz_nsub = sub_enz_pair(brenda, 'EC_ID', 'Uni_SwissProt', 'reactions_NSP')
 enz_sub = sub_enz_pair(brenda, 'EC_ID', 'Uni_SwissProt', 'reactions_SP')
 enz_inh = inh_enz_pair(brenda, 'EC_ID', 'Uni_SwissProt', 'Inhibitor')
 
+
+def filter_compounds(df, column_name, excluded_terms):
+    mask = df[column_name].map(
+        lambda x: isinstance(x, str) and not any(term in x for term in excluded_terms)
+    )
+    return df.loc[mask].drop_duplicates()
+
+
 # Filter out small molecules based on name
-enz_nsub = enz_nsub[
-    enz_nsub['Substrate'].apply(lambda x: not any(sub in x for sub in substrates_to_filter))
-].drop_duplicates()
+enz_nsub = filter_compounds(enz_nsub, 'Substrate', substrates_to_filter)
 
-enz_sub = enz_sub[
-    enz_sub['Substrate'].apply(lambda x: not any(sub in x for sub in substrates_to_filter))
-].drop_duplicates()
+enz_sub = filter_compounds(enz_sub, 'Substrate', substrates_to_filter)
 
-enz_inh = enz_inh[
-    enz_inh['Inhibitor'].apply(lambda x: not any(sub in x for sub in substrates_to_filter))
-].drop_duplicates()
+enz_inh = filter_compounds(enz_inh, 'Inhibitor', substrates_to_filter)
 
 # Remove unwanted char in 'Substrate' and 'Inhibitors' columns
-enz_nsub = enz_nsub[~enz_nsub['Substrate'].str.match(r'^(\d|.)$')]
+enz_nsub = enz_nsub.loc[~enz_nsub['Substrate'].str.match(r'^(\d|.)$')]
 enz_nsub['Substrate'] = enz_nsub['Substrate'].str.replace(r'[\n\t]', '', regex=True)
 
-enz_sub = enz_sub[~enz_sub['Substrate'].str.match(r'^(\d|.)$')]
+enz_sub = enz_sub.loc[~enz_sub['Substrate'].str.match(r'^(\d|.)$')]
 enz_sub['Substrate'] = enz_sub['Substrate'].str.replace(r'[\n\t]', '', regex=True)
 
-enz_inh = enz_inh[~enz_inh['Inhibitor'].str.match(r'^(\d|.)$')]
+enz_inh = enz_inh.loc[~enz_inh['Inhibitor'].str.match(r'^(\d|.)$')]
 enz_inh['Inhibitor'] = enz_inh['Inhibitor'].str.replace(r'[\n\t]', '', regex=True)
 
 enz_nsub['standard_value'] = enz_nsub['standard_value'].replace('-999', None)

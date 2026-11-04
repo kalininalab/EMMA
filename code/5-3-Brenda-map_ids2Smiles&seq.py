@@ -1,15 +1,6 @@
-import pandas as pd
-import os
-from math import ceil
-import sys
 import warnings
-
 warnings.filterwarnings("ignore")
-sys.path.append("./../Utilities")
-import re
-import ast
-from os.path import join
-from helper_functions import *
+from utilities.helper_functions import *
 
 CURRENT_DIR = os.getcwd()
 print(CURRENT_DIR)
@@ -40,13 +31,7 @@ for molecule_id in combined_molecule_ids:
 ##############################
 # Map KEGG ID  to SMILES
 ##############################
-# dict_kegg2smiles = kegg2smiles(kegg_ids)
-# kegg_to_smiles_df = pd.DataFrame(list(dict_kegg2smiles.items()), columns=['KEGG', 'SMILES'])
-# kegg_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_kegg2smiles.pkl"))
-
-kegg_to_smiles_df = pd.read_pickle(
-    join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_kegg2smiles.pkl"))
-dict_kegg2smiles = dict(zip(kegg_to_smiles_df['KEGG'], kegg_to_smiles_df['SMILES']))
+dict_kegg2smiles = kegg2smiles(kegg_ids)
 brenda_enz_sub['SMILES'] = brenda_enz_sub['molecule_ID'].map(dict_kegg2smiles)
 brenda_enz_inh['SMILES'] = brenda_enz_inh['molecule_ID'].map(dict_kegg2smiles)
 print(data_report(brenda_enz_sub))
@@ -55,13 +40,7 @@ print(data_report(brenda_enz_inh))
 ##############################
 # Map ChEBI ID  to SMILES
 ##############################
-# dict_chebi2smiles = chebi2smiles(chebi_ids)
-# chebi_to_smiles_df = pd.DataFrame(list(dict_chebi2smiles.items()), columns=['ChEBI_ID', 'SMILES'])
-# chebi_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_chebi2smiles.pkl"))
-
-chebi_to_smiles_df = pd.read_pickle(
-    join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_chebi2smiles.pkl"))
-dict_chebi2smiles = dict(zip(chebi_to_smiles_df['ChEBI_ID'], chebi_to_smiles_df['SMILES']))
+dict_chebi2smiles = chebi2smiles(chebi_ids)
 brenda_enz_sub['SMILES'].fillna(brenda_enz_sub['molecule_ID'].map(dict_chebi2smiles), inplace=True)
 brenda_enz_inh['SMILES'].fillna(brenda_enz_inh['molecule_ID'].map(dict_chebi2smiles), inplace=True)
 print(data_report(brenda_enz_sub))
@@ -69,12 +48,7 @@ print(data_report(brenda_enz_inh))
 ##############################
 # Map PubChem ID  to SMILES
 ##############################
-# cid_to_smiles = pubchem2smiles(pubchem_ids)
-# cid_to_smiles_df = pd.DataFrame(list(cid_to_smiles.items()), columns=['PubChem_ID', 'SMILES'])
-# cid_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_cid2smiles.pkl"))
-
-cid_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_cid2smiles.pkl"))
-cid_to_smiles_dict = dict(zip(cid_to_smiles_df['PubChem_ID'], cid_to_smiles_df['SMILES']))
+cid_to_smiles_dict = pubchem2smiles(pubchem_ids)
 brenda_enz_sub['SMILES'].fillna(brenda_enz_sub['molecule_ID'].map(cid_to_smiles_dict), inplace=True)
 brenda_enz_inh['SMILES'].fillna(brenda_enz_inh['molecule_ID'].map(cid_to_smiles_dict), inplace=True)
 print(data_report(brenda_enz_sub))
@@ -97,14 +71,11 @@ print(data_report(brenda_enz_inh))
 #######################################
 # Get sequence
 #######################################
-# Prot_Sub = brenda_enz_sub['Uni_SwissProt'].unique()
-# Prot_INH = brenda_enz_inh['Uni_SwissProt'].unique()
-# uniprot_IDs = np.unique(np.concatenate((Prot_Sub, Prot_INH)))
-# sequences = get_protein_sequences_with_retry(uniprot_IDs)
-# sequence_df = pd.DataFrame(list(sequences.items()), columns=['UniProt_ID', 'Protein_Sequence'])
-# sequence_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_proId2seq.pkl"))
-
-sequence_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "brenda", "Brenda_proId2seq.pkl"))
+Prot_Sub = brenda_enz_sub['Uni_SwissProt'].unique()
+Prot_INH = brenda_enz_inh['Uni_SwissProt'].unique()
+uniprot_IDs = np.unique(np.concatenate((Prot_Sub, Prot_INH)))
+sequences = get_protein_sequences_with_retry(uniprot_IDs)
+sequence_df = pd.DataFrame(list(sequences.items()), columns=['UniProt_ID', 'Protein_Sequence'])
 brenda_enz_sub['Protein_Sequence'] = np.nan
 brenda_enz_inh['Protein_Sequence'] = np.nan
 uniprot_ids_no_seq = []

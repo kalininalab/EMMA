@@ -1,15 +1,25 @@
 import pandas as pd
+import numpy as np
 from os.path import join
 import os
 import sys
-sys.path.append("/../utilities")
-from utilities.helper_functions import *
 
-CURRENT_DIR = os.getcwd()
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_DIR = os.path.abspath(join(CURRENT_DIR, ".."))
+UTILITIES_DIR = join(PROJECT_DIR, "utilities")
+RAW_DATA_DIR = join(PROJECT_DIR, "data", "raw_data")
+PROCESSED_DATA_DIR = join(PROJECT_DIR, "data", "processed_data")
+RHEA_OUTPUT_DIR = join(PROCESSED_DATA_DIR, "rhea")
+
+sys.path.insert(0, PROJECT_DIR)
+sys.path.insert(0, UTILITIES_DIR)
+from utilities.helper_functions import chebi2smiles, data_report, get_protein_sequences_with_retry, get_substrate_IDs
+
+os.makedirs(RHEA_OUTPUT_DIR, exist_ok=True)
 
 df_RHEA = pd.DataFrame(columns=["RHEA ID", "Reactions", "Substrate_list", "EC_ID"])
 # Download rhea-reactions.txt from here: https://ftp.expasy.org/databases/rhea/txt/
-with open(join(CURRENT_DIR, "..", "data", "raw_data", "rhea-reactions.txt"), 'r') as file1:
+with open(join(RAW_DATA_DIR, "rhea-reactions.txt"), 'r') as file1:
     Lines = file1.readlines()
 rows = []
 while True:
@@ -17,8 +27,11 @@ while True:
         end = Lines.index('///\n')
         entry = Lines[:end]
         RHEA_ID = entry[0][len("ENTRY"):].strip().split(" ")[-1]
-        CHEBI_IDs = entry[2][len("EQUATION"):].strip()
-        CHEBI_IDs = CHEBI_IDs[CHEBI_IDs.index("CHEBI"):]
+        equation = next((line[len("EQUATION"):].strip() for line in entry if line.startswith("EQUATION")), "")
+        if "CHEBI" not in equation:
+            Lines = Lines[end + 1:]
+            continue
+        CHEBI_IDs = equation[equation.index("CHEBI"):]
         enzyme = next((line[len("ENZYME"):].strip() for line in entry if line.startswith("ENZYME")), None)
         CHEBI_ID_list = get_substrate_IDs(IDs=CHEBI_IDs)
         rows.append({"RHEA ID": RHEA_ID,
@@ -30,8 +43,8 @@ while True:
         break
 df_RHEA = pd.concat([df_RHEA, pd.DataFrame(rows)], ignore_index=True)
 df_RHEA["RHEA ID"] = [int(ID.split(":")[-1]) for ID in df_RHEA["RHEA ID"]]
-rhea2uniprot = pd.read_csv(join(CURRENT_DIR, "..", "data", "raw_data", "rhea2uniprot_sprot.tsv"), sep="\t")
-rhea2go = pd.read_csv(join(CURRENT_DIR, "..", "data", "raw_data", "rhea2go.tsv"), sep="\t")
+rhea2uniprot = pd.read_csv(join(RAW_DATA_DIR, "rhea2uniprot_sprot.tsv"), sep="\t")
+rhea2go = pd.read_csv(join(RAW_DATA_DIR, "rhea2go.tsv"), sep="\t")
 rhea2go.drop(columns=['DIRECTION', 'MASTER_ID'], inplace=True)
 rhea2uniprot.drop(columns=['DIRECTION', 'MASTER_ID'], inplace=True)
 df_RHEA_uniprot = pd.merge(df_RHEA, rhea2uniprot, left_on=['RHEA ID'], right_on=['RHEA_ID'], how='left')
@@ -43,7 +56,7 @@ df_RHEA_uniprot_go.dropna(subset=['Uniprot_ID'], inplace=True)
 df_RHEA_uniprot_go.dropna(subset=['GO_ID'], inplace=True)
 df_RHEA_uniprot_go.reset_index(drop=True, inplace=True)
 print(data_report(df_RHEA_uniprot_go))
-experimental_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "raw_data", "GOA_data", "experimental_df_GO_UID.pkl"))
+experimental_df = pd.read_pickle(join(RAW_DATA_DIR, "GOA_data", "experimental_df_GO_UID.pkl"))
 
 df_RHEA_uniprot_go = pd.merge(df_RHEA_uniprot_go, experimental_df, left_on=['Uniprot_ID', "GO_ID"],
                               right_on=['Uniprot ID', "GO Term"], how='inner')
@@ -59,24 +72,27 @@ print(data_report(df_RHEA_exploded))
 #######################################
 # Get SMILES
 #######################################
-# CheBI_IDs = list(set(df_RHEA_exploded['ChEBI_ID']))
-# dict_chebi2smiles = chebi2smiles(CheBI_IDs)
-# chebi_to_smiles_df = pd.DataFrame(list(dict_chebi2smiles.items()), columns=['ChEBI_ID', 'SMILES'])
-# chebi_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","rhea", "Rhea_chebi2smiles.pkl"))
+df_RHEA_exploded['ChEBI_ID'] = df_RHEA_exploded['ChEBI_ID'].astype(str).str.strip()
+df_RHEA_exploded = df_RHEA_exploded[df_RHEA_exploded['ChEBI_ID'].str.startswith('CHEBI:')]
+CheBI_IDs = sorted(df_RHEA_exploded['ChEBI_ID'].dropna().unique())
 
-chebi_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "rhea", "Rhea_chebi2smiles.pkl"))
+dict_chebi2smiles = chebi2smiles(CheBI_IDs)
+chebi_to_smiles_df = pd.DataFrame(list(dict_chebi2smiles.items()), columns=['ChEBI_ID', 'SMILES'])
+chebi_to_smiles_df.to_pickle(join(RHEA_OUTPUT_DIR, "Rhea_chebi2smiles.pkl"))
+
+chebi_to_smiles_df = pd.read_pickle(join(RHEA_OUTPUT_DIR, "Rhea_chebi2smiles.pkl"))
 dict_chebi2smiles = dict(zip(chebi_to_smiles_df['ChEBI_ID'], chebi_to_smiles_df['SMILES']))
 df_RHEA_exploded['SMILES'] = df_RHEA_exploded['ChEBI_ID'].map(dict_chebi2smiles)
 
 #######################################
 # Get sequence
 #######################################
-# uniprot_id = df_RHEA_exploded['Uniprot_ID'].unique()
-# sequences = get_protein_sequences_with_retry(uniprot_id)
-# sequence_df = pd.DataFrame(list(sequences.items()), columns=['UniProt_ID', 'Protein_Sequence'])
-# sequence_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "rhea", "Rhea_proId2seq.pkl"))
+uniprot_id = df_RHEA_exploded['Uniprot_ID'].unique()
+sequences = get_protein_sequences_with_retry(uniprot_id)
+sequence_df = pd.DataFrame(list(sequences.items()), columns=['UniProt_ID', 'Protein_Sequence'])
+sequence_df.to_pickle(join(RHEA_OUTPUT_DIR, "Rhea_proId2seq.pkl"))
 
-sequence_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "rhea", "Rhea_proId2seq.pkl"))
+sequence_df = pd.read_pickle(join(RHEA_OUTPUT_DIR, "Rhea_proId2seq.pkl"))
 df_RHEA_exploded['Protein_Sequence'] = np.nan
 uniprot_ids_no_seq = []
 for _, row in sequence_df.iterrows():
@@ -86,7 +102,7 @@ for _, row in sequence_df.iterrows():
         df_RHEA_exploded.loc[df_RHEA_exploded['Uniprot_ID'] == uniprot_id, 'Protein_Sequence'] = sequence
     else:
         uniprot_ids_no_seq.append(uniprot_id)
-with open(join(CURRENT_DIR, "..", "data", "processed_data", "rhea", "Rhea_ids_no_seq.txt"), 'w') as file:
+with open(join(RHEA_OUTPUT_DIR, "Rhea_ids_no_seq.txt"), 'w') as file:
     for item in uniprot_ids_no_seq:
         file.write(f"{item}\n")
 
@@ -97,13 +113,13 @@ with open(join(CURRENT_DIR, "..", "data", "processed_data", "rhea", "Rhea_ids_no
 # https://chembl.gitbook.io/chembl-interface-documentation/frequently-asked-questions/general-questions
 
 chembl2chebi = pd.read_csv(
-    join(CURRENT_DIR, "..", "data", "raw_data", "map_chembl_to_other_ids", "src1src7.txt"),
+    join(RAW_DATA_DIR, "map_chembl_to_other_ids", "src1src7.txt"),
     sep='\t',
     header=None,
     names=["chembel_ID", "Chebi_ID"], skiprows=1
 )
 chembl2pub = pd.read_csv(
-    join(CURRENT_DIR, "..", "data", "raw_data", "map_chembl_to_other_ids", "src1src22.txt"),
+    join(RAW_DATA_DIR, "map_chembl_to_other_ids", "src1src22.txt"),
     sep='\t',
     header=None,
     names=["chembel_ID", "Pubchem_ID"], skiprows=1
@@ -132,7 +148,7 @@ df_RHEA_exploded = df_RHEA_exploded[
     ['Uni_SwissProt', 'molecule_ID', 'Protein_Sequence', 'SMILES', 'EC_ID', 'Evidence', 'activity_comment']]
 
 # check additional_code folder to see how cofactors_list.txt has been created
-with open(join(CURRENT_DIR, "..", "data", "processed_data", "cofactors_list.txt"), "r") as f:
+with open(join(PROCESSED_DATA_DIR, "cofactors_list.txt"), "r") as f:
     remove_cofactor_energy_ids = [line.strip() for line in f.readlines()]
 df_RHEA_exploded["molecule_ID"] = df_RHEA_exploded["molecule_ID"].astype(str)
 df_RHEA_exploded = df_RHEA_exploded.loc[~df_RHEA_exploded["molecule_ID"].isin(remove_cofactor_energy_ids)]
@@ -140,4 +156,4 @@ df_RHEA_exploded.reset_index(drop=True, inplace=True)
 print(data_report(df_RHEA_exploded))
 df_RHEA_exploded.dropna(subset=['SMILES'], inplace=True)
 print(data_report(df_RHEA_exploded))
-df_RHEA_exploded.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "rhea", "3-rhea_enz_sub.pkl"))
+df_RHEA_exploded.to_pickle(join(RHEA_OUTPUT_DIR, "3-rhea_enz_sub.pkl"))

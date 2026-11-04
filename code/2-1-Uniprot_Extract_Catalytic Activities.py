@@ -1,17 +1,7 @@
-import requests
-import pandas as pd
-import os
 import sys
-import re
-from os.path import join
-import gc
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
 sys.path.append("./../utilities")
 from utilities.helper_functions import *
-
 CURRENT_DIR = os.getcwd()
 print(CURRENT_DIR)
 
@@ -141,8 +131,6 @@ evidence_map = dict(zip(experimental_df['ECO_Evidence_code'], experimental_df['e
 def map_evidence_codes(evidence_codes):
     is_exp = any(evidence_map.get(code, 'Not exp') == 'exp' for code in evidence_codes)
     return 'exp' if is_exp else 'Not exp'
-
-
 df['Evidence'] = df['Evidence Codes'].apply(map_evidence_codes)
 df = df[df['Evidence'] != 'Not exp']
 df.reset_index(drop=True, inplace=True)

@@ -52,14 +52,9 @@ uniprot_enz_inh.drop_duplicates(subset=["ID", "Inhibitors"], inplace=True)
 #######################################
 # Pubchem
 #######################################
-# inh_unique = uniprot_enz_inh['Inhibitors'].unique().tolist()
-# print(len(inh_unique))
-# pubID_dict = get_pubchem_ids(inh_unique)
-# name_to_cid_df = pd.DataFrame(list(pubID_dict.items()), columns=['molecule_name', 'ID'])
-# name_to_cid_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "UniInh_MolName2cid.pkl"))
-
-name_to_cid_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "UniInh_MolName2cid.pkl"))
-pubID_dict = dict(zip(name_to_cid_df['molecule_name'], name_to_cid_df['ID']))
+inh_unique = uniprot_enz_inh['Inhibitors'].unique().tolist()
+print(len(inh_unique))
+pubID_dict = get_pubchem_ids(inh_unique)
 uniprot_enz_inh["molecule_ID"] = uniprot_enz_inh["Inhibitors"].map(pubID_dict)
 uniprot_enz_inh["Inhibitors"] = uniprot_enz_inh["Inhibitors"].apply(
     lambda name: name.lower() if isinstance(name, str) else name)
@@ -91,36 +86,21 @@ for molecule_id in unique_molecule_ids:
 ##############################
 # Map ChEBI ID to SMILES
 ##############################
-# dict_chebi2smiles = chebi2smiles(chebi_ids)
-# chebi_to_smiles_df = pd.DataFrame(list(dict_chebi2smiles.items()), columns=['ChEBI_ID', 'SMILES'])
-# chebi_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "UniInh_chebi2smiles.pkl"))
-
-chebi_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "UniInh_chebi2smiles.pkl"))
-dict_chebi2smiles = dict(zip(chebi_to_smiles_df['ChEBI_ID'], chebi_to_smiles_df['SMILES']))
+dict_chebi2smiles = chebi2smiles(chebi_ids)
 uniprot_enz_inh['SMILES'] = uniprot_enz_inh['molecule_ID'].map(dict_chebi2smiles)
 # print(data_report(uniprot_enz_inh))
 ##############################
 # Map PubChem ID  to SMILES
 ##############################
-# cid_to_smiles = pubchem2smiles(pubchem_ids)
-# cid_to_smiles_df = pd.DataFrame(list(cid_to_smiles.items()), columns=['PubChem_ID', 'SMILES'])
-# cid_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "uniprot", "UniInh_cid2smiles.pkl"))
-
-cid_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "UniInh_cid2smiles.pkl"))
-cid_to_smiles = dict(zip(cid_to_smiles_df['PubChem_ID'], cid_to_smiles_df['SMILES']))
+cid_to_smiles = pubchem2smiles(pubchem_ids)
 uniprot_enz_inh['SMILES'].fillna(uniprot_enz_inh['molecule_ID'].map(cid_to_smiles), inplace=True)
 #print(data_report(uniprot_enz_inh))
 
 ##############################
 # Map KEGG ID  to SMILES
 ##############################
-# dict_kegg2smiles = kegg2smiles(kegg_ids)
-# kegg_to_smiles_df = pd.DataFrame(list(dict_kegg2smiles.items()), columns=['KEGG', 'SMILES'])
-# kegg_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "uniprot", "UniInh_kegg2smiles.pkl"))
-
-kegg_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "UniInh_kegg2smiles.pkl"))
-dict_kegg2smiles = dict(zip(kegg_to_smiles_df['KEGG'], kegg_to_smiles_df['SMILES']))
-uniprot_enz_inh['SMILES'].fillna(uniprot_enz_inh['molecule_ID'].map(cid_to_smiles), inplace=True)
+dict_kegg2smiles = kegg2smiles(kegg_ids)
+uniprot_enz_inh['SMILES'].fillna(uniprot_enz_inh['molecule_ID'].map(dict_kegg2smiles), inplace=True)
 uniprot_enz_inh.dropna(subset=['SMILES'], inplace=True)
 uniprot_enz_inh.reset_index(drop=True, inplace=True)
 # print(data_report(uniprot_enz_inh))
@@ -137,4 +117,4 @@ uniprot_enz_inh = uniprot_enz_inh[
     ['Uni_SwissProt', 'molecule_ID', 'Protein_Sequence', 'SMILES', 'EC_ID','Evidence','activity_comment']]
 uniprot_enz_inh.reset_index(drop=True, inplace=True)
 uniprot_enz_inh.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "7-2-uniprot_enz-inh.pkl"))
-# print(data_report(uniprot_enz_inh))
+print(data_report(uniprot_enz_inh))

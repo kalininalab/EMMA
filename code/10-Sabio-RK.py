@@ -1,56 +1,252 @@
-import requests
-import pandas as pd
-import os
-import io
-import sys
 import re
-import pickle
-from os.path import join, exists
-import math
+import sys
+from pathlib import Path
+import time
 
-sys.path.append("./../utilities")
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent
+SABIO_DIR = PROJECT_ROOT / "data" / "processed_data" / "sabio"
+SABIO_RESULTS_PATH = SABIO_DIR / "10-sabio_rk_results.tsv"
+
+sys.path.append(str(PROJECT_ROOT))
 from utilities.helper_functions import *
 
-CURRENT_DIR = os.getcwd()
-print(CURRENT_DIR)
+print(SCRIPT_DIR)
+
+UNIPROT_ACCESSION_PATTERN = re.compile(
+    r"(?<![A-Z0-9])(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|"
+    r"[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})(?![A-Z0-9])"
+)
+STOICHIOMETRY_WRAPPED_ID_PATTERN = re.compile(r"\(([^()\s]+)\)\*\d(?!\d)")
+
+
+def unique_preserving_order(values):
+    seen = set()
+    ordered = []
+
+    for value in values:
+        if value in (None, "", "-"):
+            continue
+        if value not in seen:
+            seen.add(value)
+            ordered.append(value)
+
+    return ordered
+
+
+def parse_species_name(species_key):
+    if not species_key:
+        return None
+
+    parts = [part.strip() for part in str(species_key).split("|")]
+
+    if len(parts) >= 2:
+        return parts[1]
+
+    return str(species_key).strip() or None
+
+
+def join_compounds_by_role(species_list, role):
+    compounds = []
+
+    for species in species_list:
+        if species.get("role") != role:
+            continue
+
+        compound_name = (
+            species.get("compound", {})
+            .get("name")
+        )
+
+        if compound_name:
+            compounds.append(compound_name)
+
+    return ";".join(unique_preserving_order(compounds)) or None
+
+
+def extract_external_link_values(external_links, section, key):
+    items = external_links.get(section, [])
+    values = [
+        item.get("value")
+        for item in items
+        if item.get("key") == key and item.get("value")
+    ]
+    return unique_preserving_order(values)
+
+
+def extract_uniprot_accessions(raw_value):
+    if raw_value in (None, "", "-"):
+        return []
+
+    raw_value = str(raw_value).strip()
+    if not raw_value:
+        return []
+
+    wrapped_ids = [
+        match.strip()
+        for match in STOICHIOMETRY_WRAPPED_ID_PATTERN.findall(raw_value)
+        if match.strip()
+    ]
+    strict_ids = UNIPROT_ACCESSION_PATTERN.findall(raw_value)
+
+    return unique_preserving_order(wrapped_ids + strict_ids)
+
+
+def extract_uniprot_ids(entry):
+    protein_ids = []
+    for protein in entry.get("enzyme_description", {}).get("proteins", []):
+        protein_ids.extend(extract_uniprot_accessions(protein.get("uniprot_id")))
+
+    external_ids = extract_external_link_values(
+        entry.get("external_links", {}),
+        "kinlaw_entry",
+        "UniProtKB_AC",
+    )
+    normalized_external_ids = []
+    for external_id in external_ids:
+        normalized_external_ids.extend(extract_uniprot_accessions(external_id))
+
+    uniprot_ids = unique_preserving_order(protein_ids + normalized_external_ids)
+    return uniprot_ids or [None]
+
+
+def flatten_sabio_entry(entry):
+    species_list = entry.get("reaction", {}).get("species", [])
+    external_links = entry.get("external_links", {})
+    parameters = entry.get("kineticlaw", {}).get("parameter", [])
+    uniprot_ids = extract_uniprot_ids(entry)
+
+    organism = entry.get("general", {}).get("organism", {}).get("name")
+    ec_number = entry.get("enzyme_description", {}).get("ec_number")
+    enzyme_name = entry.get("enzyme_description", {}).get("enzyme_name")
+    wildtype = entry.get("enzyme_description", {}).get("wildtype")
+    mutant_spec = entry.get("enzyme_description", {}).get("mutant_spec")
+    enzyme_type = mutant_spec or wildtype
+    pubmed_id = entry.get("publication", {}).get("pubmed_id")
+    kegg_reaction_ids = extract_external_link_values(
+        external_links,
+        "reaction",
+        "KeggReactionID",
+    )
+    pubchem_ids = extract_external_link_values(
+        external_links,
+        "compound",
+        "PubChemCID",
+    )
+    substrates = join_compounds_by_role(species_list, "Substrate")
+    inhibitors = join_compounds_by_role(species_list, "Inhibitor")
+
+    if not parameters:
+        parameters = [None]
+
+    rows = []
+
+    for uniprot_id in uniprot_ids:
+        for parameter in parameters:
+            parameter_type = None
+            parameter_name = None
+            associated_species = None
+            start_value = None
+            end_value = None
+            standard_deviation = None
+            unit_name = None
+
+            if parameter:
+                parameter_name = parameter.get("name")
+                parameter_type = (
+                    parameter.get("parameter_type", {})
+                    .get("name")
+                )
+                associated_species = parse_species_name(
+                    parameter.get("species", {})
+                    .get("species_key")
+                )
+                start_value = parameter.get("n_start_value")
+                end_value = parameter.get("n_end_value")
+                standard_deviation = parameter.get("n_standard_deviation")
+                unit_name = (
+                    parameter.get("unit", {})
+                    .get("n_name")
+                    or parameter.get("unit", {})
+                    .get("name")
+                )
+
+            rows.append(
+                {
+                    "EntryID": entry.get("id"),
+                    "Organism": organism,
+                    "UniprotID": uniprot_id,
+                    "ECNumber": ec_number,
+                    "parameter.name": parameter_name,
+                    "parameter.type": parameter_type,
+                    "parameter.associatedSpecies": associated_species,
+                    "parameter.startValue": start_value,
+                    "parameter.endValue": end_value,
+                    "parameter.standardDeviation": standard_deviation,
+                    "parameter.unit": unit_name,
+                    "EnzymeType": enzyme_type,
+                    "Enzymename": enzyme_name,
+                    "KeggReactionID": ";".join(kegg_reaction_ids) or None,
+                    "PubMedID": pubmed_id,
+                    "Substrate": substrates,
+                    "Inhibitor": inhibitors,
+                    "PubChemID": ";".join(pubchem_ids) or None,
+                }
+            )
+
+    return rows
+
+
+def download_sabio_data():
+    search_url = "https://sabiork.h-its.org/export-api/sabio/kinlaw-entry/json"
+    query = {"q": "*:*", "page": 1, "pageSize": 1000}
+    session = build_retry_session(total_retries=5, backoff_factor=1)
+    all_rows = []
+
+    while True:
+        response = session.get(
+            search_url,
+            params=query,
+            headers={"Accept": "application/json", "User-Agent": "EMMA/1.0"},
+            timeout=120,
+        )
+        response.raise_for_status()
+        payload = response.json()
+
+        entries = payload.get("data", [])
+        meta = payload.get("meta", {})
+        total_pages = meta.get("total_pages", 1)
+        total_count = meta.get("total_count", 0)
+
+        print(
+            f"Fetched SABIO page {query['page']} of {total_pages} "
+            f"({len(entries)} entries)"
+        )
+
+        for entry in entries:
+            all_rows.extend(flatten_sabio_entry(entry))
+
+        if query["page"] >= total_pages:
+            break
+
+        query["page"] += 1
+        time.sleep(1.1)
+
+    df = pd.DataFrame(all_rows)
+    df = df.dropna(subset=["UniprotID"])
+    SABIO_DIR.mkdir(parents=True, exist_ok=True)
+    df.to_csv(SABIO_RESULTS_PATH, sep="\t", index=False, encoding="utf-8")
+    print(f"Results saved to {SABIO_RESULTS_PATH}")
+    print(f"Original entries: {total_count}, Rows with UniprotID: {len(df)}")
 
 
 def get_sabio_data():
-    ENTRYID_QUERY_URL = 'https://sabiork.h-its.org/sabioRestWebServices/searchKineticLaws/entryIDs'
-    PARAM_QUERY_URL = 'https://sabiork.h-its.org/entry/exportToExcelCustomizable'
-
-    # ask SABIO-RK for all EntryIDs matching a query
-    query_dict = {"EntryID": "*"}
-    query_string = ' AND '.join(['%s:%s' % (k, v) for k, v in query_dict.items()])
-    query = {'format': 'txt', 'q': query_string}
-
-    # make GET request
-    request = requests.get(ENTRYID_QUERY_URL, params=query)
-    request.raise_for_status()  # raise if 404 error
-    entryIDs = [int(x) for x in request.text.strip().split('\n')]
-    print('%d matching entries found.' % len(entryIDs))
-
-    # encode next request, for parameter data given entry IDs
-    data_field = {'entryIDs[]': entryIDs}
-    query = {'format': 'tsv', 'fields[]': ['EntryID', 'Organism', 'UniprotID',
-                                           'ECNumber', 'Parameter', 'EnzymeType', "Enzymename", "KeggReactionID",
-                                           "PubMedID", "Substrate", "Inhibitor", "PubChemID"]}
-
-    # make POST request
-    request = requests.post(PARAM_QUERY_URL, params=query, data=data_field)
-    request.raise_for_status()
-    df = pd.read_csv(io.StringIO(request.text), sep='\t')
-    df = df.dropna(subset=['UniprotID'])
-    output_filename = join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "10-sabio_rk_results.tsv")
-    df.to_csv(output_filename, sep='\t', index=False, encoding='utf-8')
-    print(f"Results saved to {output_filename}")
-    print(f"Original entries: {len(entryIDs)}, Entries with UniprotID: {len(df)}")
+    download_sabio_data()
 
 
-# get_sabio_data()
+get_sabio_data()
 
-sabio_data = pd.read_csv(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "10-sabio_rk_results.tsv"),
-                         sep='\t')
+sabio_data = pd.read_csv(SABIO_RESULTS_PATH, sep='\t')
 
 
 def extract_substrate(df):
@@ -123,19 +319,16 @@ print(data_report(final_sabio))
 #######################################
 # Pubchem
 #######################################
-# mol_unique = list(set(substrate_df['Substrate'].unique().tolist() + inhibitors_df['Inhibitor'].unique().tolist()))
-# pubID_dict = get_pubchem_ids(mol_unique)
-# cid_to_name_df = pd.DataFrame(list(pubID_dict.items()), columns=['molecule_name', 'PubChem_ID'])
-# cid_to_name_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data" ,"sabio", "sabio_cid2name.pkl"))
+mol_unique = list(set(substrate_df['Substrate'].unique().tolist() + inhibitors_df['Inhibitor'].unique().tolist()))
+cid_to_name_dict = get_pubchem_ids(mol_unique)
 
-cid_to_name_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "sabio_cid2name.pkl"))
-cid_to_name_dict = dict(zip(cid_to_name_df['molecule_name'], cid_to_name_df['PubChem_ID']))
 substrate_df['molecule_ID'] = substrate_df['Substrate'].map(cid_to_name_dict)
 inhibitors_df['molecule_ID'] = inhibitors_df['Inhibitor'].map(cid_to_name_dict)
 
 substrate_df["Substrate"] = [name.lower() for name in substrate_df["Substrate"]]
 inhibitors_df["Inhibitor"] = [name.lower() for name in inhibitors_df["Inhibitor"]]
-mol2ids = pd.read_pickle(join(CURRENT_DIR, "..", "data", "raw_data", "molecule_name_to_ids", "mol2ids.pkl"))
+mol2ids = pd.read_pickle(
+    PROJECT_ROOT / "data" / "raw_data" / "molecule_name_to_ids" / "mol2ids.pkl")
 mol2ids_dict = dict(zip(mol2ids['molecule_name'], mol2ids['molecule_ID']))
 substrate_df['molecule_ID'].fillna(substrate_df['Substrate'].map(mol2ids_dict), inplace=True)
 inhibitors_df['molecule_ID'].fillna(inhibitors_df['Inhibitor'].map(mol2ids_dict), inplace=True)
@@ -143,7 +336,7 @@ inhibitors_df['molecule_ID'].fillna(inhibitors_df['Inhibitor'].map(mol2ids_dict)
 # Remove small molecules
 ##################################
 # check additional_code folder to see how cofactors_list.txt has been created
-with open(join(CURRENT_DIR, "..", "data", "processed_data", "cofactors_list.txt"), "r") as f:
+with open(PROJECT_ROOT / "data" / "processed_data" / "cofactors_list.txt", "r") as f:
     remove_cofactor_energy_ids = [line.strip() for line in f.readlines()]
 inhibitors_df["molecule_ID"] = inhibitors_df["molecule_ID"].astype(str)
 inhibitors_df = inhibitors_df.loc[~inhibitors_df["molecule_ID"].isin(remove_cofactor_energy_ids)]
@@ -157,12 +350,9 @@ substrate_df.reset_index(drop=True, inplace=True)
 #######################################
 # Get sequence
 #######################################
-# uniprot_IDs = list(set(substrate_df['Uni_SwissProt'].unique().tolist() + inhibitors_df['Uni_SwissProt'].unique().tolist()))
-# sequences = get_protein_sequences_with_retry(uniprot_IDs)
-# sequence_df = pd.DataFrame(list(sequences.items()), columns=['Uniprot_ID', 'Protein_Sequence'])
-# sequence_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","sabio", "sabio_proId2seq.pkl"))
-
-sequence_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "sabio_proId2seq.pkl"))
+uniprot_IDs = list(set(substrate_df['Uni_SwissProt'].unique().tolist() + inhibitors_df['Uni_SwissProt'].unique().tolist()))
+sequences = get_protein_sequences_with_retry(uniprot_IDs)
+sequence_df = pd.DataFrame(list(sequences.items()), columns=['Uniprot_ID', 'Protein_Sequence'])
 substrate_df['Protein_Sequence'] = np.nan
 inhibitors_df['Protein_Sequence'] = np.nan
 for _, row in sequence_df.iterrows():
@@ -208,35 +398,19 @@ for molecule_id in molecule_ids:
 ##############################
 # Map KEGG ID  to SMILES
 ##############################
-# dict_kegg2smiles = kegg2smiles(kegg_ids)
-# kegg_to_smiles_df = pd.DataFrame(list(dict_kegg2smiles.items()), columns=['KEGG', 'SMILES'])
-# kegg_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","sabio", "sabio_kegg2smiles.pkl"))
-
-kegg_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "sabio_kegg2smiles.pkl"))
-dict_kegg2smiles = dict(zip(kegg_to_smiles_df['KEGG'], kegg_to_smiles_df['SMILES']))
+dict_kegg2smiles = kegg2smiles(kegg_ids)
 substrate_df['SMILES'] = substrate_df['molecule_ID'].map(dict_kegg2smiles)
 inhibitors_df['SMILES'] = inhibitors_df['molecule_ID'].map(dict_kegg2smiles)
 ##############################
 # Map ChEBI ID  to SMILES
 ##############################
-# dict_chebi2smiles = chebi2smiles(chebi_ids)
-# chebi_to_smiles_df = pd.DataFrame(list(dict_chebi2smiles.items()), columns=['ChEBI_ID', 'SMILES'])
-# chebi_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","sabio", "sabio_chebi2smiles.pkl"))
-
-chebi_to_smiles_df = pd.read_pickle(
-    join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "sabio_chebi2smiles.pkl"))
-dict_chebi2smiles = dict(zip(chebi_to_smiles_df['ChEBI_ID'], chebi_to_smiles_df['SMILES']))
+dict_chebi2smiles = chebi2smiles(chebi_ids)
 substrate_df['SMILES'].fillna(substrate_df['molecule_ID'].map(dict_chebi2smiles), inplace=True)
 inhibitors_df['SMILES'].fillna(inhibitors_df['molecule_ID'].map(dict_chebi2smiles), inplace=True)
 ##############################
 # Map PubChem ID  to SMILES
 ##############################
-# cid_to_smiles = pubchem2smiles(pubchem_ids)
-# cid_to_smiles_df = pd.DataFrame(list(cid_to_smiles.items()), columns=['PubChem_ID', 'SMILES'])
-# cid_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","sabio", "sabio_cid2smiles.pkl"))
-
-cid_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "sabio_cid2smiles.pkl"))
-cid_to_smiles_dict = dict(zip(cid_to_smiles_df['PubChem_ID'], cid_to_smiles_df['SMILES']))
+cid_to_smiles_dict = pubchem2smiles(pubchem_ids)
 substrate_df['SMILES'].fillna(substrate_df['molecule_ID'].map(cid_to_smiles_dict), inplace=True)
 inhibitors_df['SMILES'].fillna(inhibitors_df['molecule_ID'].map(cid_to_smiles_dict), inplace=True)
 substrate_df["Evidence"] = "BAA"
@@ -256,7 +430,7 @@ substrate_df.reset_index(drop=True, inplace=True)
 inhibitors_df.dropna(subset=['SMILES'], inplace=True)
 inhibitors_df.reset_index(drop=True, inplace=True)
 inhibitors_df.loc[inhibitors_df['standard_type'] == "IC50", 'standard_value'] *= 0.50
-substrate_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "10-sabio_enz_sub.pkl"))
-inhibitors_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "10-sabio_enz_inh.pkl"))
+substrate_df.to_pickle(SABIO_DIR / "10-sabio_enz_sub.pkl")
+inhibitors_df.to_pickle(SABIO_DIR / "10-sabio_enz_inh.pkl")
 print(data_report(substrate_df))
 print(data_report(inhibitors_df))

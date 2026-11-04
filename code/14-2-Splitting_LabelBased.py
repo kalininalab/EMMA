@@ -40,11 +40,10 @@ def main(args):
     logging.info(
         "*** Start running the DataSAIL***\nFor more information about DataSAIL please check it's webpage: "
         "https://datasail.readthedocs.io/en/latest/index.html")
-    train_output_file = os.path.join(split_path, f"train_{base_split}_{len(split_size)}S.pkl")
-    test_output_file = os.path.join(split_path,
+    train_output_file = os.path.join(output_path, f"train_{base_split}_{len(split_size)}S.pkl")
+    test_output_file = os.path.join(output_path,
                                     f"test_{base_split}_{len(split_size)}S.pkl")
-    val_output_file = os.path.join(split_path, f"val_{base_split}_{len(split_size)}S.pkl")
-    final_data_output_file = os.path.join(split_path, f"Final_Dataset_{base_split}_{len(split_size)}S.pkl")
+    val_output_file = os.path.join(output_path, f"val_{base_split}_{len(split_size)}S.pkl")
     data['ids'] = ['ID' + str(index) for index in data.index]
     #labels = data["Binding"].unique().tolist()
     results = []
@@ -78,26 +77,17 @@ def main(args):
     train.reset_index(drop=True, inplace=True)
     test = data_filtered[data_filtered["split"] == "test"]
     test.reset_index(drop=True, inplace=True)
+    logging.info("DataSAIL split the data successfully")
+    train.to_pickle(train_output_file)
+    test.to_pickle(test_output_file)
     val = None
     if len(split_size) == 3:
         val = data_filtered[data_filtered["split"] == "val"]
         val.reset_index(drop=True, inplace=True)
-    logging.info("DataSAIL split the data successfully")
-    train.reset_index(drop=True, inplace=True)
-    test.reset_index(drop=True, inplace=True)
-    train.to_pickle(train_output_file)
-    test.to_pickle(test_output_file)
-    if len(split_size) == 2:
-        Final_dataset = pd.concat([train, test], axis=0)
-        Final_dataset.reset_index(drop=True, inplace=True)
-        Final_dataset.to_pickle(final_data_output_file)
-    elif len(split_size) == 3:
-        Final_dataset = pd.concat([train, test, val], axis=0)
         val.to_pickle(val_output_file)
-        Final_dataset.reset_index(drop=True, inplace=True)
-        Final_dataset.to_pickle(final_data_output_file)
 
-    # Report
+    ######################################## Report #######################################
+
     if len(split_size) == 2:
         result, total_samples, test_ratio = two_split_report(train, test)
         logging.info(
@@ -166,7 +156,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Please check the DataSAL webpage: https://datasail.readthedocs.io/en/latest/index.html")
     parser.add_argument('--split-method', type=str, required=True,
-                        help="The split method should be one of [C2, I2, C1e, C1f, I1e, I1f]")
+                        help="The split method should be only C1")
     parser.add_argument('--split-size', type=int, nargs='+', required=True,
                         help="Ordered integers determine the size of each split, e.g., 8 2 or 7 2 1 correspond to size of train test or train test val respectively")
     parser.add_argument("--strat", type=str, choices=['True', 'False'], required=True, default=False,

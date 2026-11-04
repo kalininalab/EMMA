@@ -1,15 +1,12 @@
+# 13-1-MoLFormer-XL.py
 import pickle
 import numpy as np
 import pandas as pd
 import torch
 from transformers import AutoTokenizer, AutoModel
-import sys
 import argparse
 import os
 from os.path import join
-
-sys.path.append("./../utilities/")
-from helper_functions import *
 
 def main(args):
     input_path = args.input_path

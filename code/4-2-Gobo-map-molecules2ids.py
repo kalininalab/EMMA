@@ -3,11 +3,6 @@ import warnings
 
 warnings.filterwarnings("ignore")
 sys.path.append("./../utilities")
-import pandas as pd
-import os
-import pickle
-from os.path import join, exists
-import math
 from utilities.helper_functions import *
 
 CURRENT_DIR = os.getcwd()
@@ -17,14 +12,9 @@ df_obo_uniprot = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data"
 #######################################
 # Pubchem
 #######################################
-# sub_unique = df_obo_uniprot['Substrate'].unique().tolist()
-# pubID_dict = get_pubchem_ids(sub_unique)
-# cid_to_name_df = pd.DataFrame(list(pubID_dict.items()), columns=['Substrate', 'PubChem_ID'])
-# cid_to_name_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data" ,"GO", "gobo_cid2name.pkl"))
-
-cid_to_name_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "GO", "gobo_cid2name.pkl"))
-cid_to_name_dict = dict(zip(cid_to_name_df['Substrate'], cid_to_name_df['PubChem_ID']))
-df_obo_uniprot['molecule_ID'] = df_obo_uniprot['Substrate'].map(cid_to_name_dict)
+sub_unique = df_obo_uniprot['Substrate'].unique().tolist()
+pubID_dict = get_pubchem_ids(sub_unique)
+df_obo_uniprot['molecule_ID'] = df_obo_uniprot['Substrate'].map(pubID_dict)
 print(data_report(df_obo_uniprot))
 
 df_obo_uniprot["Substrate"] = [name.lower() for name in df_obo_uniprot["Substrate"]]
@@ -47,12 +37,9 @@ print(data_report(df_obo_uniprot))
 #######################################
 # Get sequence
 #######################################
-# uniprot_IDs = df_obo_uniprot['Uniprot_ID'].unique()
-# sequences = get_protein_sequences_with_retry(uniprot_IDs)
-# sequence_df = pd.DataFrame(list(sequences.items()), columns=['UniProt_ID', 'Protein_Sequence'])
-# sequence_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","GO", "gobo_proId2seq.pkl"))
-
-sequence_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "GO", "gobo_proId2seq.pkl"))
+uniprot_IDs = df_obo_uniprot['Uniprot_ID'].unique()
+sequences = get_protein_sequences_with_retry(uniprot_IDs)
+sequence_df = pd.DataFrame(list(sequences.items()), columns=['UniProt_ID', 'Protein_Sequence'])
 df_obo_uniprot['Protein_Sequence'] = np.nan
 for _, row in sequence_df.iterrows():
     uniprot_id = row['UniProt_ID']

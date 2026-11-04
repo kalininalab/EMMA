@@ -7,9 +7,15 @@ import sys
 import time
 import pickle
 import argparse
+from pathlib import Path
 from sklearn.model_selection import train_test_split
-sys.path.append("./../utilities")
-from helper_functions import *
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from utilities.helper_functions import *
 CURRENT_DIR = os.getcwd()
 print(CURRENT_DIR)
 
@@ -39,10 +45,10 @@ def main(args):
     logging.info(
         "*** Start running the DataSAIL***\nFor more information about DataSAIL please check it's webpage: "
         "https://datasail.readthedocs.io/en/latest/index.html")
-    train_output_file = os.path.join(split_path, f"train_{split_method}_{len(split_size)}S.pkl")
-    test_output_file = os.path.join(split_path,
+    train_output_file = os.path.join(output_path, f"train_{split_method}_{len(split_size)}S.pkl")
+    test_output_file = os.path.join(output_path,
                                     f"test_{split_method}_{len(split_size)}S.pkl")
-    val_output_file = os.path.join(split_path, f"val_{split_method}_{len(split_size)}S.pkl")
+    val_output_file = os.path.join(output_path, f"val_{split_method}_{len(split_size)}S.pkl")
 
     if split_method == 'R' and len(split_size) == 2:
         train, test = train_test_split(data, test_size=0.2, random_state=42, stratify=data['Binding'])
@@ -90,19 +96,19 @@ def main(args):
         train.reset_index(drop=True, inplace=True)
         test = data_filtered[data_filtered["split"] == "test"]
         test.reset_index(drop=True, inplace=True)
-        val = None
-        if len(split_size) == 3:
-            val = data_filtered[data_filtered["split"] == "val"]
-            val.reset_index(drop=True, inplace=True)
         logging.info("DataSAIL split the data successfully")
         train.reset_index(drop=True, inplace=True)
         test.reset_index(drop=True, inplace=True)
         train.to_pickle(train_output_file)
         test.to_pickle(test_output_file)
+        val = None
         if len(split_size) == 3:
+            val = data_filtered[data_filtered["split"] == "val"]
+            val.reset_index(drop=True, inplace=True)
             val.to_pickle(val_output_file)
 
-        # Report
+        ######################################## Report #######################################
+
         if len(split_size) == 2:
             result, total_samples, test_ratio = two_split_report(train, test)
             logging.info(

@@ -1,52 +1,69 @@
-import os
-from os.path import join
-import matplotlib.pyplot as plt
-import pandas as pd
-import numpy as np
-import os
-import re
 import concurrent.futures
-import requests
-import re
-from tqdm import tqdm
-from concurrent.futures import ThreadPoolExecutor
+import os
 import sys
+from os.path import join
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from tqdm import tqdm
 
 sys.path.append("./../utilities")
 from utilities.helper_functions import *
 from utilities.thresholds import *
 
 # Define the current directory
-CURRENT_DIR = os.getcwd()
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 print("Current Directory:", CURRENT_DIR)
 
-# Define the columns to keep
-# columns_to_keep = [
+# base_columns_to_keep = [
 #     "Ligand SMILES",
 #     "Ki (nM)",
 #     "IC50 (nM)",
 #     "PubChem CID",
 #     "EC50 (nM)",
 #     "Kd (nM)",
-#     "UniProt (SwissProt) Primary ID of Target Chain",
 # ]
 #
+# legacy_uniprot_column = "UniProt (SwissProt) Primary ID of Target Chain"
+#
+# bindingdb_path = join(CURRENT_DIR, "..", "data", "raw_data", "BindingDB_All.tsv")
+# header = pd.read_csv(bindingdb_path, sep="\t", nrows=0).columns.tolist()
+# uniprot_columns = [
+#     column for column in header
+#     if column.startswith("UniProt (SwissProt) Primary ID of Target Chain ")
+# ]
+# if not uniprot_columns and legacy_uniprot_column in header:
+#     uniprot_columns = [legacy_uniprot_column]
+# if not uniprot_columns:
+#     raise ValueError("No UniProt (SwissProt) target chain columns were found in BindingDB_All.tsv")
+#
 # # Read the BindingDB file
+# # https://www.bindingdb.org/rwd/bind/chemsearch/marvin/Download.jsp
 # BindingDB = pd.read_csv(
-#     join(CURRENT_DIR, "..", "data", "raw_data", "BindingDB_All.tsv"),
+#     bindingdb_path,
 #     sep="\t",
-#     usecols=columns_to_keep,
-#     on_bad_lines="skip"
+#     usecols=base_columns_to_keep + uniprot_columns,
+#     on_bad_lines="skip",
+#     low_memory=False,
 # )
-# BindingDB.rename(columns={'UniProt (SwissProt) Primary ID of Target Chain': 'Uni_SwissProt',
-#                           'Ligand SMILES': 'SMILES', "PubChem CID":"molecule_ID"}, inplace=True)
-# # Drop rows where "UniProt (SwissProt) Primary ID of Target Chain" is NaN
+# BindingDB.rename(columns={'Ligand SMILES': 'SMILES', "PubChem CID": "molecule_ID"}, inplace=True)
+#
+# BindingDB = BindingDB.melt(
+#     id_vars=["SMILES", "Ki (nM)", "IC50 (nM)", "molecule_ID", "EC50 (nM)", "Kd (nM)"],
+#     value_vars=uniprot_columns,
+#     value_name="Uni_SwissProt",
+# )
+# BindingDB.drop(columns=["variable"], inplace=True)
+# BindingDB.drop_duplicates(inplace=True)
 # BindingDB = BindingDB.dropna(subset=["Uni_SwissProt"])
 # # Drop rows where both "IC50 (nM)" and "Ki (nM)" are NaN
-# BindingDB = BindingDB.dropna(subset=["IC50 (nM)", "Ki (nM)","EC50 (nM)","Kd (nM)"], how="all")
+# BindingDB = BindingDB.dropna(subset=["IC50 (nM)", "Ki (nM)", "EC50 (nM)", "Kd (nM)"], how="all")
 # # Function to clean and convert a column to numeric
 # def clean_and_convert(column):
-#     column = column.str.replace(r"^[><]", "", regex=True)
+#     column = column.astype("string").str.strip()
+#     column = column.str.replace(r"^[><=~]+", "", regex=True)
+#     column = column.replace({"": pd.NA, "nan": pd.NA, "NaN": pd.NA})
 #     return pd.to_numeric(column, errors="coerce")
 #
 #
@@ -57,7 +74,11 @@ print("Current Directory:", CURRENT_DIR)
 # # =========================== Remove cofactors and energy molecules ========================
 # # check additional_code folder to see how cofactors_list.txt has been created
 # with open(join(CURRENT_DIR, "..", "data", "processed_data","cofactors_list.txt"), "r") as f:
-#     remove_cofactor_energy_ids = [line.strip() for line in f.readlines()]
+#     remove_cofactor_energy_ids = pd.to_numeric(
+#         pd.Series([line.strip() for line in f.readlines()]),
+#         errors="coerce"
+#     ).dropna().astype(int).tolist()
+# BindingDB["molecule_ID"] = pd.to_numeric(BindingDB["molecule_ID"], errors="coerce")
 # BindingDB.dropna(subset=["molecule_ID"], inplace=True)
 # BindingDB["molecule_ID"] = BindingDB["molecule_ID"].astype(int)
 # BindingDB = BindingDB.loc[~BindingDB["molecule_ID"].isin(remove_cofactor_energy_ids)]
@@ -105,48 +126,44 @@ print("Current Directory:", CURRENT_DIR)
 # # Add EC number information to the DataFrame
 # BindingDB["EC_ID"] = BindingDB["Uni_SwissProt"].map(uniprot_to_ec)
 # BindingDB.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "bindingDB", "BindingDB_curated_v1.pkl"))
-# BindingDB = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "bindingDB", "BindingDB_curated_v1.pkl"))
-#
+
+
 # ###########################################################################################
-# uniprot_enz_inh = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "7-1-uniprot_enz-inh.pkl"))
-# brenda_enz_inh = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","brenda", "5-3-brenda_enz_inh.pkl"))
-# uniprot_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "2-1-uniprot_enz_sub.pkl"))
-# brenda_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","brenda", "5-3-brenda_enz_sub.pkl"))
-# rhea_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "rhea","3-rhea_enz_sub.pkl"))
-# gobo_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "GO","4-1-gobo_enz_sub.pkl"))
-# pubchem=pd.read_csv(join(CURRENT_DIR, "..", "data", "processed_data","Pubchem", "8-1-pubchem_assays_combined.csv"))
-# sabio_data=pd.read_csv(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "10-sabio_rk_results.tsv" ), sep='\t')
-# luphar_enz_inh=pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","luphar", "11-luphar_enz_inh.pkl"))
-# chembl_binding_activities = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","chembl", "6-2-chembl_binding_activities.pkl"))
-#
-# unique_uniprots= set(list(uniprot_enz_inh["ID"])+ list(brenda_enz_inh["Uni_SwissProt"]) +
-#                      list(uniprot_enz_sub["ID"])+ list(brenda_enz_sub["Uni_SwissProt"]) +
-#                      list(rhea_enz_sub["Uni_SwissProt"] )+ list(gobo_enz_sub["Uniprot_ID"]) +
-#                      list(chembl_binding_activities["Uniprot_ID"]) +
-#                      list(pubchem["UniProt ID"]) +
-#                      list(sabio_data["UniprotID"]) +
-#                      list(luphar_enz_inh["Uni_SwissProt"])
-#                      )
-#
-# BindingDB = BindingDB[
-#     BindingDB['Uni_SwissProt'].isin(unique_uniprots) |
-#     BindingDB['EC_ID'].notna()
-# ]
-# ##########################################################################################
-# uniprot_IDs = list(set(BindingDB["Uni_SwissProt"].unique().tolist()))
-# print(len(uniprot_IDs))
-# sequences = get_protein_sequences_with_retry(uniprot_IDs)
-# sequence_df = pd.DataFrame(list(sequences.items()), columns=['Uni_SwissProt', 'Protein_Sequence'])
-# sequence_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","bindingDB", "BindingDB_ProId2seq.pkl"))
-#
-# sequence_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "bindingDB", "BindingDB_ProId2seq.pkl"))
-# uni_ids2seq_dict = dict(zip(sequence_df['Uni_SwissProt'],sequence_df['Protein_Sequence']))
-#
-# BindingDB['Protein_Sequence'] = BindingDB['Uni_SwissProt'].map(uni_ids2seq_dict)
-# BindingDB.dropna(subset=["Protein_Sequence"], inplace=True)
-# BindingDB.dropna(subset=["Uni_SwissProt"], inplace=True)
-# BindingDB.reset_index(drop=True, inplace=True)
-# BindingDB.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "bindingDB", "BindingDB_curated_v2.pkl"))
+BindingDB = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "bindingDB", "BindingDB_curated_v1.pkl"))
+uniprot_enz_inh = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "7-1-uniprot_enz-inh.pkl"))
+brenda_enz_inh = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","brenda", "5-3-brenda_enz_inh.pkl"))
+uniprot_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","uniprot", "2-1-uniprot_enz_sub.pkl"))
+brenda_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","brenda", "5-3-brenda_enz_sub.pkl"))
+rhea_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "rhea","3-rhea_enz_sub.pkl"))
+gobo_enz_sub = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "GO","4-1-gobo_enz_sub.pkl"))
+pubchem=pd.read_csv(join(CURRENT_DIR, "..", "data", "processed_data","Pubchem", "8-1-pubchem_assays_combined.csv"))
+sabio_data=pd.read_csv(join(CURRENT_DIR, "..", "data", "processed_data", "sabio", "10-sabio_rk_results.tsv" ), sep='\t')
+luphar_enz_inh=pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","luphar", "11-luphar_enz_inh.pkl"))
+chembl_binding_activities = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data","chembl", "6-2-chembl_binding_activities.pkl"))
+
+unique_uniprots= set(list(uniprot_enz_inh["ID"])+ list(brenda_enz_inh["Uni_SwissProt"]) +
+                     list(uniprot_enz_sub["ID"])+ list(brenda_enz_sub["Uni_SwissProt"]) +
+                     list(rhea_enz_sub["Uni_SwissProt"] )+ list(gobo_enz_sub["Uniprot_ID"]) +
+                     list(chembl_binding_activities["Uniprot_ID"]) +
+                     list(pubchem["UniProt ID"]) +
+                     list(sabio_data["UniprotID"]) +
+                     list(luphar_enz_inh["Uni_SwissProt"])
+                     )
+
+BindingDB = BindingDB[
+    BindingDB['Uni_SwissProt'].isin(unique_uniprots) |
+    BindingDB['EC_ID'].notna()
+]
+##########################################################################################
+uniprot_IDs = list(set(BindingDB["Uni_SwissProt"].unique().tolist()))
+print(len(uniprot_IDs))
+sequences = get_protein_sequences_with_retry(uniprot_IDs)
+
+BindingDB['Protein_Sequence'] = BindingDB['Uni_SwissProt'].map(sequences)
+BindingDB.dropna(subset=["Protein_Sequence"], inplace=True)
+BindingDB.dropna(subset=["Uni_SwissProt"], inplace=True)
+BindingDB.reset_index(drop=True, inplace=True)
+BindingDB.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "bindingDB", "BindingDB_curated_v2.pkl"))
 #############################################################################################
 #############################################################################################
 BindingDB = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "bindingDB", "BindingDB_curated_v2.pkl"))

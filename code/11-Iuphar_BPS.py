@@ -5,11 +5,9 @@ import pandas as pd
 import numpy as np
 import os
 import sys
-
 sys.path.append("./../utilities")
 from utilities.helper_functions import *
 from utilities.thresholds import *
-
 # Define the current directory
 # https://www.guidetopharmacology.org/download.jsp
 CURRENT_DIR = os.getcwd()
@@ -31,33 +29,20 @@ enzyme_interactions["standard_type"] = enzyme_interactions["Affinity Units"].str
     r"^p", "", regex=True)
 enzyme_interactions["Ligand PubChem SID"] = enzyme_interactions["Ligand PubChem SID"].astype(int)
 
-# luphar_sids=list(set(enzyme_interactions["Ligand PubChem SID"].unique().tolist()))
-# sid_cid_map = sids_to_cids(luphar_sids)
-# sid_cid_map_df = pd.DataFrame(list(sid_cid_map.items()), columns=['Compound_SID', 'Compound_CID'])
-# sid_cid_map_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","luphar", "luphar_sid2cid.pkl"))
-
-sid_cid_map_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "luphar", "luphar_sid2cid.pkl"))
-sid_cid_map_dict = dict(zip(sid_cid_map_df['Compound_SID'], sid_cid_map_df['Compound_CID']))
+luphar_sids=list(set(enzyme_interactions["Ligand PubChem SID"].unique().tolist()))
+sid_cid_map_dict = sids_to_cids(luphar_sids)
 enzyme_interactions['molecule_ID'] = enzyme_interactions['Ligand PubChem SID'].map(sid_cid_map_dict)
 
-# luphar_cids=list(set(enzyme_interactions["molecule_ID"].unique().tolist()))
-# cid_to_smiles = pubchem2smiles(luphar_cids)
-# cid_to_smiles_df = pd.DataFrame(list(cid_to_smiles.items()), columns=['Compound_CID', 'SMILES'])
-# cid_to_smiles_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","luphar", "luphar_cid2smiles.pkl"))
-
-cid_to_smiles_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "luphar", "luphar_cid2smiles.pkl"))
-cid_to_smiles_dict = dict(zip(cid_to_smiles_df['Compound_CID'], cid_to_smiles_df['SMILES']))
+luphar_cids=list(set(enzyme_interactions["molecule_ID"].unique().tolist()))
+cid_to_smiles_dict = pubchem2smiles(luphar_cids)
 enzyme_interactions['SMILES'] = enzyme_interactions['molecule_ID'].map(cid_to_smiles_dict)
 
 #######################################
 # Get sequence
 #######################################
-# uniprot_IDs = list(set(enzyme_interactions['Target UniProt ID'].unique().tolist()))
-# sequences = get_protein_sequences_with_retry(uniprot_IDs)
-# sequence_df = pd.DataFrame(list(sequences.items()), columns=['Uniprot_ID', 'Protein_Sequence'])
-# sequence_df.to_pickle(join(CURRENT_DIR, "..", "data", "processed_data","luphar", "luphar_proId2seq.pkl"))
-
-sequence_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "processed_data", "luphar", "luphar_proId2seq.pkl"))
+uniprot_IDs = list(set(enzyme_interactions['Target UniProt ID'].unique().tolist()))
+sequences = get_protein_sequences_with_retry(uniprot_IDs)
+sequence_df = pd.DataFrame(list(sequences.items()), columns=['Uniprot_ID', 'Protein_Sequence'])
 enzyme_interactions['Protein_Sequence'] = np.nan
 for _, row in sequence_df.iterrows():
     uniprot_id = row['Uniprot_ID']

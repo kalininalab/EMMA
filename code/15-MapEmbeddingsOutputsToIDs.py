@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from os.path import join
 sys.path.append("./../utilities/")
-from helper_functions import *
+from utilities.helper_functions import *
 
 
 def main(args):
@@ -14,27 +14,35 @@ def main(args):
     split_folder = args.path_split_folder
     embedding_smiles = args.path_embedding_smiles
     embedding_sequence = args.path_embedded_sequence
-    model_type = embedding_sequence.split("/")[-1].split("_")[-1]
-    split_method = split_folder.split("/")[-1].split("_")[0]
-    split_scenario = split_folder.split("/")[-1].split("_")[-1]
+    split_folder_name = os.path.basename(split_folder)
+    split_parts = split_folder_name.split('_')
+    split_method = split_parts[0]
 
-    # Load datasets
-    data = pd.read_pickle(join(current_dir, "..", "data", "processed_data", "Final_Dataset2.pkl"))
-    train = pd.read_pickle(join(current_dir, "..", "data", "splits",f"{split_folder}", f"train_{split_method}_{split_scenario}.pkl"))
-    test = pd.read_pickle(join(current_dir, "..", "data", "splits", f"{split_folder}", f"test_{split_method}_{split_scenario}.pkl"))
-    val=None
+    # Handle different split scenario naming (2S, 3S, etc.)
+    if split_parts[-1] in ['2S', '3S']:
+        split_scenario = split_parts[-1]
+    else:
+        split_scenario = split_parts[-1] if split_parts[-1] in ['2S', '3S'] else '2S'
+
+    data = pd.read_pickle(join(current_dir, "..", "data", "processed_data", "EMMI_Dataset.pkl"))
+    train = pd.read_pickle(join(split_folder, f"train_{split_method}_{split_scenario}.pkl"))
+    train = train[:2500]
+    test = pd.read_pickle(join(split_folder, f"test_{split_method}_{split_scenario}.pkl"))
+    test = test[:900]
+
+    val = None
     splits_df = [train, test]
     splits_name = ["train", "test"]
-    if "3S"==split_scenario:
-        val = pd.read_pickle(
-            join(current_dir, "..", "data", "splits", f"{split_folder}", f"val_{split_method}_{split_scenario}.pkl"))
+
+    if "3S" == split_scenario:
+        val = pd.read_pickle(join(split_folder, f"val_{split_method}_{split_scenario}.pkl"))
         splits_df.append(val)
         splits_name.append("val")
 
     pro_dict = map_embeddings(data, embedding_sequence, 'Protein_embeddings_V{}.pt', 'Uni_SwissProt', torch.load)
-    smiles_dict = map_embeddings(data, embedding_smiles, 'SMILES_repr_{}.pkl', 'molecule_ID', pd.read_pickle)
+    smiles_dict = map_embeddings(data, embedding_smiles, 'SMILES_repr_{}.pt', 'molecule_ID', torch.load)
     for df in splits_df:
-        df[f"ESM2{model_type}"] = df["Uni_SwissProt"].map(pro_dict)
+        df[f"ESM2t30"] = df["Uni_SwissProt"].map(pro_dict)
         df[f"MolFormer"] = df["molecule_ID"].map(smiles_dict)
 
     if "3S" == split_scenario:
@@ -51,7 +59,8 @@ def main(args):
         print(f"Ratio of test set to dataset: {test_ratio}")
 
     for df, name in zip(splits_df, splits_name):
-        df.to_pickle(join(current_dir, "..", "data", "splits", f"{name}_{split_method}_{split_scenario}.pkl"))
+        file_path = join(current_dir, "..", "data", "splits", f"{name}_{split_method}_{split_scenario}.pkl")
+        df.to_pickle(file_path, protocol=5)
     print("Finished successfully")
 
 

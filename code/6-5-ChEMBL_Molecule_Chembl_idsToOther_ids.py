@@ -8,12 +8,11 @@ import os
 import math
 from os.path import join
 
-sys.path.append("./../utilities")
-from utilities.helper_functions import *
 
 CURRENT_DIR = os.getcwd()
 warnings.filterwarnings("ignore")
-
+sys.path.append("./../utilities")
+from utilities.helper_functions import data_report
 chembl_binding_activities = pd.read_pickle(
     join(CURRENT_DIR, "..", "data", "processed_data", "chembl", "6-4-chembl_binding_activities.pkl"))
 

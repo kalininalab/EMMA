@@ -1,14 +1,5 @@
-import requests
-import pandas as pd
-import os
 import sys
-import re
-from os.path import join
-import json
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
 sys.path.append("./../utilities")
 from utilities.helper_functions import *
 
