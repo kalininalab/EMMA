@@ -1,125 +1,151 @@
-import pandas as pd
-import os
-from os.path import join
 import gzip
-from Bio.UniProt.GOA import _gpa11iterator
-from multiprocessing import Pool, Lock, Value
-import warnings
+import os
 import time
+import warnings
 from datetime import datetime
-import math
+from glob import glob
+from os.path import join
 
-# Suppress warnings
+import pandas as pd
+from Bio.UniProt.GOA import _gpa11iterator
+
 warnings.filterwarnings("ignore")
-
-# Constants
-# Download goa_uniprot_all.gpa.gz from here https://www.ebi.ac.uk/GOA/news
-CURRENT_DIR = os.getcwd()
+#  https://www.ebi.ac.uk/GOA/news
+# goa_uniprot_all.gpa.gz	2026-07-16 14:12	6.9G
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 RAW_DATA_PATH = join(CURRENT_DIR, "..", "data", "raw_data")
-GOA_FILE = join(RAW_DATA_PATH, 'goa_uniprot_all.gpa.gz')
+GOA_FILE = join(RAW_DATA_PATH, "goa_uniprot_all.gpa.gz")
 GAF_MAPPING_FILE = join(RAW_DATA_PATH, "gaf-eco-mapping-derived.txt")
-OUTPUT_DIR = join(CURRENT_DIR, "..", "data", "raw_data", "GOA_data", "experimental")
+OUTPUT_DIR = join(RAW_DATA_PATH, "GOA_data", "experimental")
+FINAL_OUTPUT_FILE = join(RAW_DATA_PATH, "GOA_data", "experimental_df_GO_UID.pkl")
+ROWS_PER_PART = 1_000_000
+LOG_EVERY = 1_000_000
 
-# Load ECO to GAF mapping
-ECO_to_GAF = pd.read_csv(
-    GAF_MAPPING_FILE,
-    sep='\t',
-    header=None,
-    names=["ECO", "Evidence", "Default"],
-    skiprows=29
-)
-
-# Experimental Evidence
-exp_evidence = {"EXP", "IDA", "IPI", "IMP", "IGI", "IEP", "HTP", "HDA", "HMP", "HGI", "HEP"}
-
-# Multiprocessing lock
-lock = Lock()
-remaining_runs = Value('i', 0)
+EXP_EVIDENCE = {"EXP", "IDA", "IPI", "IMP", "IGI", "IEP", "HTP", "HDA", "HMP", "HGI", "HEP"}
+OUTPUT_COLUMNS = ["Uniprot ID", "GO Term", "ECO_Evidence_code", "evidence"]
 
 
-def log_message(run, processed, total_runs):
-    """
-    Prints a synchronized log message with timestamps and remaining runs.
-    """
-    with lock:
-        print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | "
-              f"Run {run}: Processed {processed:,} annotations in this batch. "
-              f"Remaining runs: {total_runs - run - 1}")
+def timestamp():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def search_goa_database(run, total_runs, batch_size):
-    """
-    Processes annotations from the GOA database in chunks until EOF.
-    """
+def load_eco_to_gaf_mapping(mapping_file):
+    eco_to_gaf = pd.read_csv(
+        mapping_file,
+        sep="\t",
+        header=None,
+        names=["ECO", "Evidence", "Default"],
+        skiprows=29,
+    )
+    return dict(zip(eco_to_gaf["ECO"], eco_to_gaf["Evidence"]))
+
+
+def write_part(rows, part_index, output_dir):
+    if not rows:
+        return None
+    output_file = join(output_dir, f"experimental_df_GO_UID_part_{part_index}.pkl")
+    pd.DataFrame(rows, columns=OUTPUT_COLUMNS).to_pickle(output_file)
+    print(f"{timestamp()} | Saved {len(rows):,} experimental annotations to {output_file}", flush=True)
+    return output_file
+
+
+def clear_existing_part_files(output_dir):
+    part_files = glob(join(output_dir, "experimental_df_GO_UID_part_*.pkl"))
+    for part_file in part_files:
+        os.remove(part_file)
+    if part_files:
+        print(f"{timestamp()} | Removed {len(part_files):,} old part files from {output_dir}", flush=True)
+
+
+def stream_experimental_goa(goa_file, eco_to_gaf, output_dir, rows_per_part, log_every):
+    os.makedirs(output_dir, exist_ok=True)
     rows = []
+    part_index = 0
     processed_annotations = 0
+    kept_annotations = 0
 
-    with gzip.open(GOA_FILE, 'rt') as fp:
-        for overall_count, annotation in enumerate(_gpa11iterator(fp)):
-            if overall_count // batch_size == run:
-                UID = annotation['DB_Object_ID']
-                GO_ID = annotation['GO_ID']
-                ECO_Evidence_code = annotation["ECO_Evidence_code"]
-                try:
-                    evidence = ECO_to_GAF.loc[ECO_to_GAF["ECO"] == ECO_Evidence_code, "Evidence"].iloc[0]
-                except IndexError:
-                    evidence = ""
-                if evidence in exp_evidence:
-                    rows.append({
-                        "Uniprot ID": UID,
-                        "GO Term": GO_ID,
-                        'ECO_Evidence_code': ECO_Evidence_code,
-                        'evidence': "exp"
-                    })
-                processed_annotations += 1
-                if processed_annotations % 100_000 == 0:
-                    log_message(run, processed_annotations, total_runs)
-    if rows:
-        df_GO_UID = pd.DataFrame(rows)
-        output_file = join(OUTPUT_DIR, f"experimental_df_GO_UID_part_{run}.pkl")
-        df_GO_UID.to_pickle(output_file)
+    with gzip.open(goa_file, "rt") as fp:
+        for annotation in _gpa11iterator(fp):
+            processed_annotations += 1
 
-        with lock:
-            print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | "
-                  f"Run {run} completed. Processed {len(rows):,} annotations. Output saved to {output_file}.")
-    else:
-        print(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | "
-              f"Run {run} completed. No annotations to process.")
+            eco_code = annotation.get("ECO_Evidence_code", "")
+            evidence = eco_to_gaf.get(eco_code, "")
+            if evidence in EXP_EVIDENCE:
+                rows.append(
+                    {
+                        "Uniprot ID": annotation.get("DB_Object_ID", ""),
+                        "GO Term": annotation.get("GO_ID", ""),
+                        "ECO_Evidence_code": eco_code,
+                        "evidence": "exp",
+                    }
+                )
+                kept_annotations += 1
+
+            if len(rows) >= rows_per_part:
+                write_part(rows, part_index, output_dir)
+                rows = []
+                part_index += 1
+
+            if processed_annotations % log_every == 0:
+                print(
+                    f"{timestamp()} | Processed {processed_annotations:,} annotations; "
+                    f"kept {kept_annotations:,} experimental annotations.",
+                    flush=True,
+                )
+
+    write_part(rows, part_index, output_dir)
+    print(
+        f"{timestamp()} | Finished stream. Processed {processed_annotations:,}; "
+        f"kept {kept_annotations:,}.",
+        flush=True,
+    )
+
+
+def merge_part_files(output_dir, final_output_file):
+    part_files = sorted(
+        glob(join(output_dir, "experimental_df_GO_UID_part_*.pkl")),
+        key=lambda path: int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0]),
+    )
+    if not part_files:
+        raise FileNotFoundError(f"No part files found in {output_dir}")
+
+    frames = [pd.read_pickle(part_file) for part_file in part_files]
+    df_go_uid = pd.concat(frames, ignore_index=True)
+    os.makedirs(os.path.dirname(final_output_file), exist_ok=True)
+    df_go_uid.to_pickle(final_output_file)
+    print(f"{timestamp()} | Merged {len(part_files):,} part files into {final_output_file}", flush=True)
+    print(f"{timestamp()} | Final rows: {len(df_go_uid):,}", flush=True)
 
 
 def main():
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-    # Parallelize processing
-    print("Starting annotation processing...")
     start_time = time.time()
 
-    # Determine total number of annotations
-    # with gzip.open(GOA_FILE, 'rt') as fp:
-    #     total_annotations = sum(1 for _ in _gpa11iterator(fp))
-    #     print(f"Total annotations: {total_annotations}")
+    if not os.path.exists(GOA_FILE):
+        raise FileNotFoundError(f"GOA file not found: {GOA_FILE}")
+    if not os.path.exists(GAF_MAPPING_FILE):
+        raise FileNotFoundError(f"GAF/ECO mapping file not found: {GAF_MAPPING_FILE}")
 
-    total_annotations = 1236682101
-    batch_size = 10 ** 6
-    max_batches = math.ceil(total_annotations / batch_size)
-    with Pool(processes=os.cpu_count()) as pool:
-        pool.starmap(search_goa_database, [(run, max_batches, batch_size) for run in range(max_batches)])
+    print(f"{timestamp()} | Loading ECO to GAF evidence mapping...", flush=True)
+    eco_to_gaf = load_eco_to_gaf_mapping(GAF_MAPPING_FILE)
 
-    end_time = time.time()
-    print(f"All runs completed! Total time taken: {end_time - start_time:.2f} seconds")
+    print(f"{timestamp()} | Starting GOA stream processing...", flush=True)
+    clear_existing_part_files(OUTPUT_DIR)
+    stream_experimental_goa(
+        goa_file=GOA_FILE,
+        eco_to_gaf=eco_to_gaf,
+        output_dir=OUTPUT_DIR,
+        rows_per_part=ROWS_PER_PART,
+        log_every=LOG_EVERY,
+    )
+
+    print(f"{timestamp()} | Merging part files...", flush=True)
+    merge_part_files(
+        output_dir=OUTPUT_DIR,
+        final_output_file=FINAL_OUTPUT_FILE,
+    )
+
+    print(f"{timestamp()} | Done. Total time: {time.time() - start_time:.2f} seconds", flush=True)
 
 
 if __name__ == "__main__":
     main()
-
-    df_GO_UID = pd.read_pickle(join(CURRENT_DIR, "..", "data", "raw_data", "GOA_data", "experimental",
-                                    "experimental_df_GO_UID_part_" + str(0) + ".pkl"))
-
-    for i in range(0, 1237):
-        try:
-            df_new = pd.read_pickle(join(CURRENT_DIR, "..", "data", "raw_data", "GOA_data", "experimental",
-                                         "experimental_df_GO_UID_part_" + str(i) + ".pkl"))
-            df_GO_UID = pd.concat([df_GO_UID, df_new], ignore_index=True)
-        except FileNotFoundError:
-            print("Error", i)
-    df_GO_UID.to_pickle(join(CURRENT_DIR, "..", "data", "raw_data", "GOA_data", "experimental_df_GO_UID.pkl"))
