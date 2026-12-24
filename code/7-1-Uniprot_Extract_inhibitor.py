@@ -1,4 +1,5 @@
 import sys
+import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 sys.path.append("./../utilities")
 from utilities.helper_functions import *
@@ -110,12 +111,12 @@ for ec_pattern in ec_number_patterns:
 # Post-process and save data
 df = pd.DataFrame(enzyme_data)
 df = df[df["Evidence Codes"] != "No evidence codes"]
-experimental_df = pd.read_pickle(join(CURRENT_DIR, "..", "data", "raw_data", "GOA_data", "experimental_df_GO_UID.pkl"))
-evidence_map = dict(zip(experimental_df["ECO_Evidence_code"], experimental_df["evidence"]))
+with open(join(CURRENT_DIR, "..", "data", "raw_data", "GOA_data", "eco_evidence_classification.json"), encoding="utf-8") as evidence_file:
+    evidence_map = {code: entry["experimental"] for code, entry in json.load(evidence_file)["eco"].items()}
 
 
 def map_evidence_codes(evidence_codes):
-    is_exp = any(evidence_map.get(code, "Not exp") == "exp" for code in evidence_codes)
+    is_exp = any(evidence_map.get(code, False) for code in evidence_codes)
     return "exp" if is_exp else "Not exp"
 
 
