@@ -17,6 +17,8 @@ from utilities.helper_functions import chebi2smiles, data_report, get_protein_se
 
 os.makedirs(RHEA_OUTPUT_DIR, exist_ok=True)
 
+
+
 df_RHEA = pd.DataFrame(columns=["RHEA ID", "Reactions", "Substrate_list", "EC_ID"])
 # Download rhea-reactions.txt from here: https://ftp.expasy.org/databases/rhea/txt/
 with open(join(RAW_DATA_DIR, "rhea-reactions.txt"), 'r') as file1:
